@@ -1,0 +1,3 @@
+[submodule "firmware/esp32_s3_ai/third_party/nomodem"]
+	path = firmware/esp32_s3_ai/third_party/nomodem
+	url = https://github.com/robotard/nomodem

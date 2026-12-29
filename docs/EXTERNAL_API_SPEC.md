@@ -45,7 +45,7 @@ REBOOT
 | Prefix / exact match | Routed to | Notes |
 |---|---|---|
 | `WIFI_*`, `BLE_*`, `ZIGBEE_*`, `OTA_*`, `GHOST_*`, `WARDRIVE*` | ESP32-C5 (SPI, CS=GPIO5) | |
-| `SUBGHZ_*`, `NFC_*`, `AI_*`, `MODEL_*` | ESP32-S3 (SPI, CS=GPIO6) | |
+| `SUBGHZ_*`, `NFC_*`, `AI_*`, `MODEL_*`, `CELLSCAN_STATUS` | ESP32-S3 (SPI, CS=GPIO6) | `CELLSCAN_STATUS` added 2026-12-27 (ADR-019): the only one of this group with a real reply today, same pattern as `GHOST_STATUS` on C5 |
 | `SAFETY_STATUS` | RP2350B, handled locally | Returns JSON, see §4 |
 | `REBOOT` | RP2350B, handled locally | Calls `watchdog_reboot()`, no response sent |
 | `GPS_STATUS` | *(reserved — GPS is a planned future feature, not yet implemented)* | See §6 — currently falls through with no match and gets no response |
@@ -98,7 +98,13 @@ library isn't possible against this protocol as it stands today.
 Everything routed on to C5/S3 (`WIFI_*`, `SUBGHZ_*`, etc.) currently has
 **no defined response format at all** in this tree — those slave-side
 UART/SPI reply handlers aren't implemented yet. The Lua menu fires the
-command and doesn't wait for a structured reply.
+command and doesn't wait for a structured reply. Two exceptions exist,
+both just status readouts from an always-running background sensor
+rather than a response to the command itself: `GHOST_STATUS` on C5
+(`GHOST:{"motion":...,"bpm":...,"walk":...,"people":...,"devices":...,"frames":...}`,
+ADR-018) and `CELLSCAN_STATUS` on S3
+(`CELLSCAN:{"cells":...,"khz":...,"band":...,"pci":...,"signal_db":...,"snr_db":...,"tac":...,"cell_id":...,"plmn":"...","barred":...}`,
+or just `CELLSCAN:{"cells":0}` with nothing in range — ADR-019).
 
 ## 5. Command reference (from `rf_neuro.lua`, grouped by menu)
 
@@ -129,6 +135,7 @@ command and doesn't wait for a structured reply.
 | `REBOOT` | — | System — "Reboot?" confirm in Lua app |
 | `MODEL_LIST` | — | top-level menu |
 | `NEURO_PING` | — | sent once on app start, no documented reply |
+| `CELLSCAN_STATUS` | — | System — added 2026-12-27 (ADR-019); passive LTE cell-scan status (receive only, see ADR-019 for why transmit stays a separate, currently-blocked decision) |
 
 ## 6. Known gaps (stated plainly, consistent with `docs/SAFETY_COMPLIANCE.md`)
 
@@ -163,11 +170,17 @@ command and doesn't wait for a structured reply.
   received and logged on C5 but doesn't trigger any real action —
   Ghost Tracker runs unconditionally regardless of what's sent, so
   it's the only thing actually working beyond that point.
-- **S3 has no SPI slave at all, still.** `SUBGHZ_*`, `NFC_*`, `AI_*`,
-  `MODEL_*` commands are written into a void exactly as before — no
-  GPIO pin assignment for an S3-side SPI slave exists anywhere in the
-  hardware docs, so this wasn't silently worked around with invented
-  pins. Needs a hardware-notes decision before it can be mirrored.
+- **S3's SPI slave is now implemented (2026-12-27, ADR-019).** The
+  pin assignment this section previously said didn't exist (GPIO5=CS,
+  GPIO6=CLK, GPIO7=MOSI, GPIO8=MISO, per
+  `hardware/PCBWAY_KICAD_AI_PROMPT_SPINE.md` line 87) was actually
+  documented all along — a grep miss, corrected in ADR-018. `SUBGHZ_*`,
+  `NFC_*`, `AI_*`, `MODEL_*` are still received and logged only, no
+  real dispatch — that part of the gap is unchanged. What *is* new:
+  `CELLSCAN_STATUS` gets a real reply, the same way `GHOST_STATUS`
+  does on C5 — see ADR-019 (passive LTE cell-scan, receive only, a
+  fifth Ghost Tracker fusion input, built on the `nomodem_scan`
+  component).
 - **`route_cmd()`'s safety pre-filter is non-authoritative** — see the
   TODO at the top of `main.cpp` and ADR-017. The real TX gate is
   `safety_guard_request_tx()` inside `task_safety_guard.c`; this

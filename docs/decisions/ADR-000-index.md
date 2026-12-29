@@ -20,7 +20,7 @@
 | ADR-016 | Git as source of truth | Accepted | DOC, FW |
 | ADR-017 | HAL role naming + control/data plane split | Accepted | FW, SEC |
 | ADR-018 | C5 SPI slave + closed-loop reply path | Accepted | FW, SEC |
-| ADR-019 | NoModem LTE integration: passive sensing + lab-gated TX | Proposed (blocked on licensing call) | FW, SEC, DOC, HW |
+| ADR-019 | NoModem: passive LTE cell-scan (Track A, built, AGPL/MIT call pending) + lab-gated transmit (Track B, blocked on licensed test-cell confirmation) | Track A built / Track B Proposed, blocked | FW, SEC, SW, DOC |
 | ADR-I-001 | Test base JTAG/SWD (INTERNAL) | Accepted | HW |
 | ADR-I-002 | Signed boot keypair mgmt (INTERNAL) | Accepted | SEC |
 

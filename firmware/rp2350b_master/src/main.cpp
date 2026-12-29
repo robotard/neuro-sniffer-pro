@@ -70,37 +70,31 @@ extern void safety_guard_get_state(SafetyState_t *out);
 extern bool safety_guard_request_tx(uint64_t freq_hz, uint8_t requested_mw, const char *cmd_name);
 extern void safety_guard_release_tx(void);
 
-static void spi_send(uint8_t cs, const char *cmd) {
-    // Write-only. Still used for S3 (PIN_S3_CS) below — S3's main.cpp has
-    // no SPI slave listener implemented and no documented GPIO assignment
-    // for one yet (see ADR-018), so reading back from that CS line would
-    // just clock floating/garbage data. Flagged, not silently worked
-    // around with invented pins.
-    gpio_put(cs, 0);
-    spi_write_blocking(spi0, (const uint8_t *)cmd, strlen(cmd));
-    gpio_put(cs, 1);
-}
-
-// SPI_XFER_LEN (2026-11-18, ADR-018): C5's SPI slave task now expects an
-// exact SPI_XFER_LEN-byte full-duplex transaction every time (no separate
-// "ready" line exists on this 4-wire bus to negotiate a variable length).
-// This value MUST match firmware/esp32_c5_rf/src/main.c's SPI_XFER_LEN.
+// SPI_XFER_LEN (2026-11-18, ADR-018; S3 side closed the same way below):
+// both C5's and S3's SPI slave tasks now expect an exact SPI_XFER_LEN-byte
+// full-duplex transaction every time (no separate "ready" line exists on
+// this 4-wire bus to negotiate a variable length). This value MUST match
+// firmware/esp32_c5_rf/src/main.c's and firmware/esp32_s3_ai/src/main.cpp's
+// own SPI_XFER_LEN.
 #define SPI_XFER_LEN 256
 
-// Full-duplex: write the command (zero-padded to SPI_XFER_LEN) while
-// simultaneously reading back whatever C5's spi_slave_task queued for us
-// in the same transaction. reply_out is NUL-terminated on return; pass
-// NULL to ignore the reply entirely.
-static void spi_transfer_c5(const char *cmd, char *reply_out, size_t reply_cap) {
+// Full-duplex, either chip: write the command (zero-padded to SPI_XFER_LEN)
+// while simultaneously reading back whatever that chip's spi_slave_task
+// queued for us in the same transaction. reply_out is NUL-terminated on
+// return; pass NULL to ignore the reply entirely. cs selects PIN_C5_CS or
+// PIN_S3_CS — same function, same protocol, both chips now implement the
+// listening side (C5: ADR-018; S3: this change, see ADR-019's note on the
+// FW-019 pin-assignment correction).
+static void spi_transfer(uint8_t cs, const char *cmd, char *reply_out, size_t reply_cap) {
     uint8_t tx[SPI_XFER_LEN] = {0};
     uint8_t rx[SPI_XFER_LEN] = {0};
     size_t n = strlen(cmd);
     if (n >= SPI_XFER_LEN) n = SPI_XFER_LEN - 1;
     memcpy(tx, cmd, n);
 
-    gpio_put(PIN_C5_CS, 0);
+    gpio_put(cs, 0);
     spi_write_read_blocking(spi0, tx, rx, SPI_XFER_LEN);
-    gpio_put(PIN_C5_CS, 1);
+    gpio_put(cs, 1);
 
     if (reply_out && reply_cap) {
         size_t m = strnlen((char *)rx, SPI_XFER_LEN);
@@ -130,12 +124,11 @@ static void route_cmd(const char *cmd) {
     if (strncmp(cmd,"WIFI_",5)==0||strncmp(cmd,"BLE_",4)==0||
         strncmp(cmd,"ZIGBEE_",7)==0||strncmp(cmd,"OTA_",4)==0||
         strncmp(cmd,"GHOST_",6)==0||strncmp(cmd,"WARDRIVE",8)==0) {
-        // Full-duplex now (ADR-018): C5 actually has an SPI slave task as
-        // of this change, and already feeds real Ghost Tracker status
-        // lines back through it. Forward whatever comes back to the
-        // Flipper, except the generic idle ACK (nothing worth repeating).
+        // Full-duplex (ADR-018): C5 has an SPI slave task and already feeds
+        // real Ghost Tracker status lines back through it. Forward whatever
+        // comes back to the Flipper, except the generic idle ACK.
         char reply[SPI_XFER_LEN];
-        spi_transfer_c5(cmd, reply, sizeof(reply));
+        spi_transfer(PIN_C5_CS, cmd, reply, sizeof(reply));
         if (reply[0] && strncmp(reply, "ACK:IDLE", 8) != 0) {
             uart_puts(uart0, reply);
             size_t rl = strlen(reply);
@@ -143,8 +136,22 @@ static void route_cmd(const char *cmd) {
         }
     }
     else if (strncmp(cmd,"SUBGHZ_",7)==0||strncmp(cmd,"NFC_",4)==0||
-             strncmp(cmd,"AI_",3)==0||strncmp(cmd,"MODEL_",6)==0)
-        spi_send(PIN_S3_CS, cmd);
+             strncmp(cmd,"AI_",3)==0||strncmp(cmd,"MODEL_",6)==0||
+             strcmp(cmd,"CELLSCAN_STATUS")==0) {
+        // Full-duplex as of this change (ADR-019 + the FW-019 correction):
+        // S3 now has a real SPI slave task too, feeding lte_sense's
+        // CELLSCAN:{...} reports back the same way C5 feeds GHOST:{...}.
+        // SUBGHZ_*/NFC_*/AI_*/MODEL_* themselves are still received+logged
+        // only on S3 — that dispatch gap is unchanged, see
+        // EXTERNAL_API_SPEC.md §6.
+        char reply[SPI_XFER_LEN];
+        spi_transfer(PIN_S3_CS, cmd, reply, sizeof(reply));
+        if (reply[0] && strncmp(reply, "ACK:IDLE", 8) != 0) {
+            uart_puts(uart0, reply);
+            size_t rl = strlen(reply);
+            if (rl == 0 || reply[rl-1] != '\n') uart_puts(uart0, "\r\n");
+        }
+    }
     else if (strcmp(cmd,"SAFETY_STATUS")==0) {
         char b[128];
         snprintf(b,sizeof(b),

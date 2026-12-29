@@ -47,6 +47,16 @@ forwards whatever non-idle reply comes back straight to the Flipper
 over UART0. The old write-only `spi_send()` is kept for the S3-bound
 branch, unchanged — see below.
 
+> **Correction (2026-12-27, ADR-019):** the "Alternatives Considered"
+> and "Consequences" sections below originally stated that no GPIO pin
+> assignment for an S3-side SPI slave existed anywhere in the hardware
+> docs. That was wrong — it was a grep that missed the matching line in
+> `hardware/PCBWAY_KICAD_AI_PROMPT_SPINE.md` (line 87: `SPI slave:
+> GPIO5(CS) GPIO6(CLK) GPIO7(MOSI) GPIO8(MISO) ← RP2350B`), not an
+> actual absence. Left both sections below as originally written, with
+> this note, rather than quietly rewriting history; the S3-side mirror
+> is now implemented, see ADR-019.
+
 **Fixed-length over variable-length**: chosen because the only four
 wires available (CS/CLK/MOSI/MISO) give no way to negotiate a variable
 transaction length without an extra "ready"/IRQ line, which isn't in
